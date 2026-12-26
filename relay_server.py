@@ -2,7 +2,7 @@
 =============================================================================
 GEOMETRY GAMES - WARFARE RTS ONLINE RELAY SERVER (Render.com Ready)
 =============================================================================
-- 6자리 방 코드 기반 최대 4인 실시간 중계 서버 (aiohttp WebSocket + HTTP 헬스체크)
+- 6자리 방 코드 기반 방당 최대 12인 실시간 중계 서버 (aiohttp WebSocket + HTTP 헬스체크)
 - Render.com 무료 웹 서비스에 GitHub 연결만으로 즉시 배포 가능
 - 로컬 테스트: python relay_server.py  (기본 ws://127.0.0.1:8765/ws)
 =============================================================================
@@ -15,15 +15,17 @@ import random
 import time
 from aiohttp import web, WSMsgType
 
-MAX_PLAYERS = 4
+DEFAULT_PLAYERS = 4
+MAX_PLAYERS = 12
 
 
 class RelayRoom:
-    def __init__(self, code, host_ws, host_name):
+    def __init__(self, code, host_ws, host_name, max_players=DEFAULT_PLAYERS):
+        self.max_players = max_players
         self.code = code
         self.host_ws = host_ws
         self.host_name = host_name
-        self.guests = {}  # slot (1..3) -> ws
+        self.guests = {}  # Host occupies slot 0, guests occupy 1..11.
         self.in_game = False
         self.created_at = time.time()
 
@@ -59,7 +61,7 @@ class RelayServer:
 
     async def handle_health(self, request):
         return web.Response(
-            text=f"GEOMETRY GAMES Relay Server Online | Active Rooms: {len(self.rooms)}",
+            text=f"GEOMETRY GAMES Relay Server Online | Active Rooms: {len(self.rooms)} | Max Players: {MAX_PLAYERS}",
             content_type="text/plain",
         )
 
@@ -84,11 +86,16 @@ class RelayServer:
             if htype == "create_room":
                 hname = str(hello.get("name", "호스트")).strip()[:16] or "호스트"
                 code = self._gen_code()
-                room = RelayRoom(code, ws, hname)
+                capacity = hello.get("max_players", DEFAULT_PLAYERS)
+                if type(capacity) is not int or not 2 <= capacity <= MAX_PLAYERS:
+                    await self._send_json(ws, {"type": "rejected", "reason": f"방 정원은 2~{MAX_PLAYERS}명으로 설정하세요."})
+                    await ws.close()
+                    return ws
+                room = RelayRoom(code, ws, hname, capacity)
                 self.rooms[code] = room
                 role = "host"
                 my_slot = 0
-                await self._send_json(ws, {"type": "room_created", "code": code, "slot": 0})
+                await self._send_json(ws, {"type": "room_created", "code": code, "slot": 0, "max_players": capacity})
 
             elif htype == "join_room":
                 code = str(hello.get("code", "")).strip()
@@ -103,18 +110,18 @@ class RelayServer:
                     await ws.close()
                     return ws
                 assigned = None
-                for sl in range(1, MAX_PLAYERS):
+                for sl in range(1, room.max_players):
                     if sl not in room.guests or room.guests[sl].closed:
                         assigned = sl
                         break
                 if assigned is None:
-                    await self._send_json(ws, {"type": "rejected", "reason": "방이 가득 찼습니다. (최대 4인)"})
+                    await self._send_json(ws, {"type": "rejected", "reason": f"방이 가득 찼습니다. (최대 {room.max_players}인)"})
                     await ws.close()
                     return ws
                 room.guests[assigned] = ws
                 role = "guest"
                 my_slot = assigned
-                await self._send_json(ws, {"type": "joined_ok", "code": code, "slot": assigned})
+                await self._send_json(ws, {"type": "joined_ok", "code": code, "slot": assigned, "max_players": room.max_players})
                 await self._send_json(room.host_ws, {"type": "guest_joined", "slot": assigned, "name": gname})
             else:
                 await ws.close()
