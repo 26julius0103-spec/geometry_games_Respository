@@ -13,7 +13,10 @@ class Paths:
 
     def __init__(self,m):
         self.walls=[r.inflate(36,36) for r in m.walls]
-        clearance=[r.inflate(16,16) for r in self.walls]
+        self.small=m.mode!="defuse"
+        self.step=10 if self.small else 25
+        # A 30px cube fits the 40px arena lanes. Keep grid centers on those lanes.
+        clearance=self.walls if self.small else [r.inflate(16,16) for r in self.walls]
         self.nodes={(x,y) for x in range(20,m.world[0]-15,self.step)
                      for y in range(20,m.world[1]-15,self.step)
                      if not any(r.collidepoint(x,y) for r in clearance)}
@@ -26,6 +29,8 @@ class Paths:
         return min(self.nodes,key=pos.distance_squared_to)
 
     def toward(self,pos,goal):
+        if not self.nodes:
+            return pos.copy()
         if not any(r.clipline(pos,goal) for r in self.walls):
             return goal
         end=self.closest(goal)
@@ -139,20 +144,24 @@ class BotSession:
             x=m.mid+(depth if p.team else -depth)
             return V(max(30,min(770,x)),(200,65,320,170,240)[lane])
         offsets=((-88,48),(86,45),(-70,-64),(64,-60),(0,68))
+        # Rotate cover positions while guarding. Leave the carrier and defuser on target.
+        guard=V(offsets[(rank+self.frame//145)%len(offsets)])
         if m.planted:
             if p.team!=m.attack:
                 return m.bomb
-            return m.bomb+V(offsets[rank])
+            return m.bomb+guard
         if p.team==m.attack:
             if m.carrier is None:
                 return m.bomb
             if m.carrier.side==self.human:
                 self.site=min(range(2),key=lambda i:m.carrier.pos.distance_squared_to(m.sites[i].center))
             site=V(m.sites[self.site].center)
-            return site if m.carrier is p else site+V(offsets[rank])
-        if self.frame>1050 and rank in (1,3):
-            rank=(rank+1)%5
-        return V(m.sites[rank%2].center)+V(offsets[rank])
+            return site if m.carrier is p else site+guard
+        # Send one defender through mid and rotate the others between sites.
+        if rank==1 and self.frame>600 and self.frame%1200<600:
+            return V(m.world[0]*(.42 if self.frame%600<300 else .58),m.world[1]*.55)
+        site=(rank+self.frame//1050)%2
+        return V(m.sites[site].center)+guard
 
     def target(self,m,p):
         if p.blind or p.veil:
@@ -183,7 +192,7 @@ class BotSession:
             keys.add(k[10])
             return None
         goal=self.goal(m,p)
-        if self.frame%6==p.side%6 or p.side not in self.routes:
+        if not defuse or self.frame%6==p.side%6 or p.side not in self.routes:
             self.routes[p.side]=self.navigation.toward(p.pos,goal)
         delta=self.routes[p.side]-p.pos
         if p.pos.distance_to(goal)>11 and (not enemy or (defuse and (m.carrier is p or m.planted)) or self.frame%100<45):

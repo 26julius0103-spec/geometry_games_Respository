@@ -329,7 +329,7 @@ class Match:
         if not cross and self.mode!="defuse":
             v.x = min(v.x, self.mid-15) if p.pos.x < self.mid else max(v.x, self.mid+15)
         if bounds(v).collidelist(self.walls) != -1:
-            if not self.freeze and self.arena == "electro" and bounds(v).collidelist(self.cover)>=0:
+            if self.phase=="battle" and not self.freeze and self.arena == "electro" and bounds(v).collidelist(self.cover)>=0:
                 self.hurt(p, 1)
             return p.pos
         return v

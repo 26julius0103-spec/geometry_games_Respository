@@ -88,7 +88,25 @@ class Room:
         if m.phase=="shop":
             self.buy-=1
             if self.size>=6:
+                for p in m.players[len(self.users):]:
+                    k=KEYS[p.side]
+                    if abs(p.pos.y-m.gate_y(p.team))>30:
+                        down.add(k[0 if p.team==m.attack else 1])
+                    offset=(p.side//2-(self.size//2-1)/2)*105
+                    dx=m.world[0]/2+offset-p.pos.x
+                    if abs(dx)>6:
+                        down.add(k[3 if dx>0 else 2])
                 m.prepare_tick(down,targets)
+            else:
+                # Allow movement inside each starting strip without firing during buy time.
+                for p in m.players:
+                    k=KEYS[p.side]
+                    if p.side>=len(self.users):
+                        staging_y=(135 if p.side<2 else 265)
+                        if abs(p.pos.y-staging_y)>5:
+                            down.add(k[1 if p.pos.y<staging_y else 0])
+                    m.move(p,down,targets[p.side])
+                    p.pos.x=max(705,p.pos.x) if p.team else min(95,p.pos.x)
             if self.buy<=0 or all(u.ready for u in self.users):
                 m.phase="battle"
                 m.prep=0
