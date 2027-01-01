@@ -16,21 +16,24 @@ LIMIT=int(os.getenv("CUBE_LIMIT","12"))
 def xy(p):
     return [round(p.x),round(p.y)] if p is not None else None
 
-def visible(m,p,q):
-    if p.team==q.team:
-        return True
+def sight(p):
+    angle=50 if p.veil else 75 if p.panic else 120
+    return angle,34 if angle<120 else 75
+
+def sees(m,p,pos):
     if p.blind:
         return False
-    if q.reveal or q.silence:
-        return True
-    v=q.pos-p.pos
-    if q.stealth or (v.length()> (34 if p.veil or p.panic else 75) and
-        p.direction.dot(v)<v.length()*math.cos(math.radians(25 if p.veil else 37.5 if p.panic else 60))):
+    v=pos-p.pos
+    angle,near=sight(p)
+    if v.length_squared()>near*near and p.direction.dot(v)<v.length()*math.cos(math.radians(angle/2)):
         return False
     for b,r,_ in m.zones:
-        if b.kind=="smoke" and (p.pos+v*max(0,min(1,(b.pos-p.pos).dot(v)/max(1,v.length_squared())))).distance_to(b.pos)<r:
+        if b.kind=="smoke" and (p.pos+v*max(0,min(1,(b.pos-p.pos).dot(v)/max(1,v.length_squared())))).distance_squared_to(b.pos)<r*r:
             return False
-    return p.flight or not any(w.clipline(p.pos,q.pos) for w in m.walls)
+    return bool(p.flight) or not any(w.clipline(p.pos,pos) for w in m.walls)
+
+def visible(m,p,q):
+    return p.team==q.team or (not p.blind and (bool(q.reveal or q.silence) or (not q.stealth and sees(m,p,q.pos))))
 
 class Room:
     def __init__(self,size,arena):
@@ -141,29 +144,35 @@ class Room:
             if q.hp<=0 or not visible(m,follow,q):
                 continue
             name=self.users[q.side].name if q.side<len(self.users) else "BOT "+str(q.side+1)
-            players.append([q.side,q.agent,name,*xy(q.pos),round(q.hp),round(q.direction.as_polar()[1]),bool(q.ward),bool(q.stealth)])
+            players.append([q.side,q.agent,name,*xy(q.pos),round(q.hp),round(q.direction.as_polar()[1]),bool(q.immune),bool(q.stealth),
+                q.max_hp,q.shield,q.heal,q.drive,q.flight,q.laser,bool(q.silence or q.reveal),q.warp_ticks])
             if q.agent=="blade" and not (q.thrown or q.suppressed):
                 rings=weapon_fx.rings(4 if q.frenzy else q.rank)
                 blades.extend(xy(pt) for pt,_,_ in weapon_fx.orbit_points(q.pos,q.angle,*arsenal.orbit_radii(q),*rings))
         detail={}
+        angle,near=sight(follow)
+        view=[follow.side,*xy(follow.pos),round(follow.direction.as_polar()[1],2),angle,near,bool(follow.flight)]
+        incoming=round(p.incoming.as_polar()[1]) if p.incoming_ticks and p.incoming and not p.blind else None
         if self.size>=6:
             detail=dict(clear=bool(m.clear),barriers=[] if m.clear else [list(r) for r,_ in m.barriers],
                 enabled=[not m.ferry_wait if self.arena=="bind" else p.side not in m.well_users if self.arena=="maze" else j==m.active_rail for j in range(len(m.stations))],
-                attack=m.attack,sites=[list(r) for r in m.sites],bomb=xy(m.bomb),planted=m.planted,
+                attack=m.attack,sites=[list(r) for r in m.sites],bomb=xy(m.bomb) if m.bomb is not None and (p.team==m.attack or m.planted or sees(m,follow,m.bomb)) else None,planted=m.planted,
                 carrier=m.carrier.side if m.carrier and m.carrier.team==p.team else None,
                 progress=m.progress/(420 if m.planted else 240) if m.worker is p else 0,
-                can=m.can_work(p),drops=[xy(d[0]) for d in m.drops],stations=[xy(q) for q in m.stations],
+                can=m.can_work(p),drops=[xy(d[0]) for d in m.drops if sees(m,follow,d[0])],stations=[xy(q) for q in m.stations],
                 gate=m.gate_y(p.team),anchor=xy(p.anchor),warping=p.warp_ticks)
         return dict(screen="play",map=self.arena,me=i,origin=xy(origin),world=m.world,players=players,
-            phase=m.phase,ready=user.ready,round=m.round,score=[q.score for q in m.players[:2]],goal=m.goal,
+            view=view,incoming=incoming,phase=m.phase,ready=user.ready,round=m.round,score=[q.score for q in m.players[:2]],goal=m.goal,
             timer=math.ceil((self.buy if m.phase=="shop" else m.time)/60),mid=m.mid if self.size<6 else None,
             hp=max(0,round(p.hp)),shield=p.shield,gun=p.gun,ammo=p.ammo,reloading=bool(p.reload),cash=p.credits,
             blades=blades,placing=p.placing,rooted=p.rooted,suppressed=p.suppressed,
             refund=p.refund,agent=p.agent,blind=follow.blind,stock=p.stock,cd=[*p.cooldowns,p.skill],
             charge=p.charge,required=p.required,frags=p.kills,aim=xy(p.aim),freeze=m.freeze,
-            walls=[list(r) for r in m.walls],fire=[list(a[1]) for a in m.flames],
-            shots=[[*xy(b.pos),b.color,max(3,b.size[0]//2)] for b in m.shots],
-            zones=[[*xy(b.pos),r,b.color,b.kind] for b,r,_ in m.zones],sounds=self.sounds[:],**detail)
+            walls=[list(r) for r in m.walls],fire=[list(a[1]) for a in m.flames],holes=[list(a[3]) for a in m.flames],
+            shots=[[*xy(b.pos),b.color,max(3,b.size[0]//2),b.kind,*xy(b.vel),b.life,b.radius if b.landed else 0,
+                    xy(b.target) if b.owner is p else None,b.owner.team] for b in m.shots
+                    if b.owner.team==follow.team or b.kind in ("hole","bolt","sunstrike") or sees(m,follow,b.pos)],
+            zones=[[*xy(b.pos),r,b.color,b.kind,life] for b,r,life in m.zones],sounds=self.sounds[:],**detail)
 
 class User:
     def __init__(self):
