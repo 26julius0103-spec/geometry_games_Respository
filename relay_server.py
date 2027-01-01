@@ -200,6 +200,9 @@ def create_app():
     app = web.Application()
     app.router.add_get("/", srv.handle_health)
     app.router.add_get("/ws", srv.handle_ws)
+    from cube_web import app as cube
+    app.router.add_get("/cube/ws",cube.socket)
+    app.cleanup_ctx.append(cube.runner)
     return app
 
 

@@ -1,0 +1,1 @@
+"""Standalone Cube Fighters simulation."""
