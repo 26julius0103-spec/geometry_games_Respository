@@ -1,4 +1,4 @@
-"""Offline defuse practice. Bots feed the same controls as human players."""
+"""Arena and defuse practice. Bots feed the same controls as human players."""
 from collections import deque
 import random
 import pygame as pg
@@ -132,6 +132,12 @@ class BotSession:
 
     def goal(self,m,p):
         rank=p.side//2
+        if m.mode!="defuse":
+            # Patrol firing lanes on our own side of the movable border.
+            lane=(self.frame//105+rank*2)%5
+            depth=(85,145,65,175,110)[lane]
+            x=m.mid+(depth if p.team else -depth)
+            return V(max(30,min(770,x)),(200,65,320,170,240)[lane])
         offsets=((-88,48),(86,45),(-70,-64),(64,-60),(0,68))
         if m.planted:
             if p.team!=m.attack:
@@ -153,7 +159,7 @@ class BotSession:
             return None
         for q in sorted(m.enemies(p),key=lambda q:p.pos.distance_squared_to(q.pos)):
             delta=q.pos-p.pos
-            if (q.stealth and not q.reveal) or abs(delta.x)>395 or abs(delta.y)>198:
+            if (q.stealth and not q.reveal) or (m.mode=="defuse" and (abs(delta.x)>395 or abs(delta.y)>198)):
                 continue
             if any(w.clipline(p.pos,q.pos) for w in m.walls):
                 continue
@@ -166,10 +172,13 @@ class BotSession:
     def control(self,m,p,keys):
         k=KEYS[p.side]
         enemy=self.target(m,p)
+        defuse=m.mode=="defuse"
+        stock=p.stock if p.stock is not None else (1,1)
+        camera=m.camera(p) if defuse else V()
         if p.placing:
             keys.add(k[4])
-            return p.pos+p.direction*100-m.camera(p)
-        if m.can_work(p) and (not m.planted or m.worker in (None,p)) and (
+            return p.pos+p.direction*100-camera
+        if defuse and m.can_work(p) and (not m.planted or m.worker in (None,p)) and (
                 not enemy or m.worker is p or m.time<510):
             keys.add(k[10])
             return None
@@ -177,14 +186,14 @@ class BotSession:
         if self.frame%6==p.side%6 or p.side not in self.routes:
             self.routes[p.side]=self.navigation.toward(p.pos,goal)
         delta=self.routes[p.side]-p.pos
-        if p.pos.distance_to(goal)>11 and (not enemy or m.carrier is p or m.planted or self.frame%100<45):
+        if p.pos.distance_to(goal)>11 and (not enemy or (defuse and (m.carrier is p or m.planted)) or self.frame%100<45):
             if abs(delta.x)>4:
                 keys.add(k[3 if delta.x>0 else 2])
             if abs(delta.y)>4:
                 keys.add(k[1 if delta.y>0 else 0])
         if not enemy:
             self.focus.pop(p.side,None)
-            item=m.nearby(p) if m.drops and self.frame%15==0 else None
+            item=m.nearby(p) if defuse and m.drops and self.frame%15==0 else None
             if item and item[2] and WEAPONS[item[1]]["cost"]>WEAPONS[p.base]["cost"]:
                 keys.add(k[11])
             elif p.ammo<=WEAPONS[p.gun]["maxAmmo"]//3:
@@ -210,29 +219,29 @@ class BotSession:
             elif p.agent=="blade":
                 if p.charge>=p.required and p.pos.distance_to(enemy.pos)<230:
                     keys.add(k[7])
-                elif p.stock[1] and not p.cooldowns[1] and p.pos.distance_to(enemy.pos)<205:
+                elif stock[1] and not p.cooldowns[1] and p.pos.distance_to(enemy.pos)<205:
                     keys.add(k[9])
                 elif not p.skill and p.hp<55:
                     keys.add(k[6])
             elif p.charge>=p.required and p.agent in ("aero","aura","sniper","gravity","death","thor","warden"):
                 keys.add(k[7])
             elif p.agent=="space" and not p.skill:
-                if p.anchor is None or m.anchor_action(p)=="회수" or (p.hp<55 and p.pos.distance_to(p.anchor)>50):
+                if not defuse or p.anchor is None or m.anchor_action(p)=="회수" or (p.hp<55 and p.pos.distance_to(p.anchor)>50):
                     keys.add(k[6])
             elif not p.skill and p.agent in ("hawk","blaze","gravity","thor","warden"):
                 keys.add(k[6])
-            if p.stock[0] and not p.cooldowns[0] and self.frame-since>=22 and (p.agent!="blade" or p.pos.distance_to(enemy.pos)>205):
+            if stock[0] and not p.cooldowns[0] and self.frame-since>=22 and (p.agent!="blade" or p.pos.distance_to(enemy.pos)>205):
                 keys.add(k[8])
-            elif p.stock[1] and not p.cooldowns[1] and p.agent in SMOKE_AGENTS and p.hp<60:
+            elif stock[1] and not p.cooldowns[1] and p.agent in SMOKE_AGENTS and p.hp<60:
                 keys.discard(k[4])
                 keys.add(k[9])
-            elif p.stock[1] and p.agent in ("aero","thor","gravity","death","hawk","sniper","warden","core") and not p.cooldowns[1]:
+            elif stock[1] and p.agent in ("aero","thor","gravity","death","hawk","sniper","warden","core") and not p.cooldowns[1]:
                 keys.add(k[9])
-            if p.stock[1] and not p.cooldowns[1] and ((p.agent=="blaze" and p.hp<75) or (p.agent=="aura" and p.pos.distance_to(enemy.pos)<95)):
+            if stock[1] and not p.cooldowns[1] and ((p.agent=="blaze" and p.hp<75) or (p.agent=="aura" and p.pos.distance_to(enemy.pos)<95)):
                 keys.add(k[9])
         spread=8+p.pos.distance_to(enemy.pos)*.078
         error=V(self.rng.uniform(-spread,spread),self.rng.uniform(-spread,spread))
-        return enemy.pos+error-m.camera(p)
+        return enemy.pos+error-camera
 
     def update(self,c,dt):
         m=c.match

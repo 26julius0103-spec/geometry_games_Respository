@@ -50,23 +50,24 @@ class Room:
             self.sounds.append(key)
 
     def start(self,fill=False):
-        if len(self.users)<2 or any(u.agent is None for u in self.users):
+        if not self.users or any(u.agent is None for u in self.users):
             return
-        if len(self.users)!=self.size and (self.size<6 or not fill):
+        if len(self.users)!=self.size and not fill:
             return
         roster=[u.agent for u in self.users]
-        if self.size>=6:
-            roster+=random.sample([k for k in AGENTS if k not in roster],self.size-len(roster))
-            self.match=Defuse(roster,self.arena,self.cue)
+        missing=self.size-len(roster)
+        roster+=random.sample([k for k in AGENTS if k not in roster],missing)
+        self.match=(Defuse(roster,self.arena,self.cue) if self.size>=6 else
+                    Match(roster,self.arena,"quick",self.cue))
+        self.ai=None
+        if missing:
             self.ai=BotSession.__new__(BotSession)
             self.ai.rng=random.Random()
             self.ai.human=0
-        else:
-            self.match=Match(roster,self.arena,"quick",self.cue)
         self.prepare()
 
     def prepare(self):
-        self.buy=1500 if self.ai else 600
+        self.buy=1500 if self.size>=6 else 600
         for u in self.users:
             u.ready=False
             u.held=u.taps=0
@@ -86,7 +87,7 @@ class Room:
             targets[i]=u.point
         if m.phase=="shop":
             self.buy-=1
-            if self.ai:
+            if self.size>=6:
                 m.prepare_tick(down,targets)
             if self.buy<=0 or all(u.ready for u in self.users):
                 m.phase="battle"
@@ -115,7 +116,7 @@ class Room:
         m=self.match
         p=m.players[i]
         follow=p if p.hp>0 else next((q for q in m.players if q.hp>0 and q.team==p.team),p)
-        origin=m.camera(follow) if self.ai else V()
+        origin=m.camera(follow) if self.size>=6 else V()
         players=[]
         blades=[]
         for q in m.players:
@@ -127,7 +128,7 @@ class Room:
                 rings=weapon_fx.rings(4 if q.frenzy else q.rank)
                 blades.extend(xy(pt) for pt,_,_ in weapon_fx.orbit_points(q.pos,q.angle,*arsenal.orbit_radii(q),*rings))
         detail={}
-        if self.ai:
+        if self.size>=6:
             detail=dict(clear=bool(m.clear),barriers=[] if m.clear else [list(r) for r,_ in m.barriers],
                 enabled=[not m.ferry_wait if self.arena=="bind" else p.side not in m.well_users if self.arena=="maze" else j==m.active_rail for j in range(len(m.stations))],
                 attack=m.attack,sites=[list(r) for r in m.sites],bomb=xy(m.bomb),planted=m.planted,
@@ -137,7 +138,7 @@ class Room:
                 gate=m.gate_y(p.team),anchor=xy(p.anchor),warping=p.warp_ticks)
         return dict(screen="play",map=self.arena,me=i,origin=xy(origin),world=m.world,players=players,
             phase=m.phase,ready=user.ready,round=m.round,score=[q.score for q in m.players[:2]],goal=m.goal,
-            timer=math.ceil((self.buy if m.phase=="shop" else m.time)/60),mid=m.mid if not self.ai else None,
+            timer=math.ceil((self.buy if m.phase=="shop" else m.time)/60),mid=m.mid if self.size<6 else None,
             hp=max(0,round(p.hp)),shield=p.shield,gun=p.gun,ammo=p.ammo,reloading=bool(p.reload),cash=p.credits,
             blades=blades,placing=p.placing,rooted=p.rooted,suppressed=p.suppressed,
             refund=p.refund,agent=p.agent,blind=follow.blind,stock=p.stock,cd=[*p.cooldowns,p.skill],
